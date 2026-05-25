@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sera"
+version = "0.1.0"
+description = "Standalone Python CLI crypto-analysis agent."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Sentient Foundation" }]
+keywords = ["crypto", "agent", "llm", "rag", "trading"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+]
+
+dependencies = [
+    "openai>=1.40.0",
+    "httpx>=0.27.0",
+    "numpy>=1.26.0",
+    "structlog>=24.0.0",
+    "python-dotenv>=1.0.1",
+    "python-ulid>=3.0.0",
+    "rich>=13.7.0",
+    "exa-py>=1.0.7",
+]
+
+[project.optional-dependencies]
+tracing = [
+    "langfuse>=2.50.0",
+    "opentelemetry-api>=1.25.0",
+    "opentelemetry-sdk>=1.25.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.25.0",
+    "openinference-instrumentation-openai>=0.1.13",
+]
+
+[project.scripts]
+sera = "run:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["sera"]
+include = ["run.py"]

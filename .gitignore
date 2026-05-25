@@ -6,6 +6,9 @@ __pycache__/
 # C extensions
 *.so
 
+.sera_sessions/
+.DS_Store
+
 # Distribution / packaging
 .Python
 build/
