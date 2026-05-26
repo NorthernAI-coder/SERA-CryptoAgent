@@ -37,7 +37,7 @@ Conventional crypto agents route requests through long ReAct loops, where an LLM
 - 11 category-specific prompt templates selected by embedding similarity
 - Two-stage continuation flow with a sandboxed calculator phase
 - Fully open-source default model stack: MiniMax M2.5 (tool calling) + GPT-OSS-120b (final synthesis & rephrase), swappable in `[sera/config.py](sera/config.py)`
-- Optional Langfuse tracing via OpenTelemetry
+- Langfuse tracing via OpenTelemetry (no-op until env keys are set)
 
 ---
 
@@ -62,7 +62,7 @@ Requires **Python 3.12.x**.
 ```bash
 cd SERA-CryptoAgent
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e .                # add ".[tracing]" if you want Langfuse spans
+pip install -e .
 cp .env.example .env            # then fill LLM_API_KEY (EXA_API_KEY is recommended)
 sera "What is the current price of Bitcoin?"
 ```
@@ -73,7 +73,7 @@ Uses `poetry.lock` for reproducible installs:
 
 ```bash
 cd SERA-CryptoAgent
-poetry install                  # add `--extras tracing` for Langfuse spans
+poetry install
 cp .env.example .env            # then fill LLM_API_KEY (EXA_API_KEY is recommended)
 poetry run sera "What is the current price of Bitcoin?"
 ```
@@ -93,7 +93,7 @@ All keys live in `.env`. Non-secret tunables (models, base URLs, top-k) are in `
 | `ARKHAM_API_KEY`                                              | optional     | Wallet balances, transfers, holders                                                                            |
 | `COINGLASS_API_KEY`                                           | optional     | OI, funding, liquidations, taker flow                                                                          |
 | `CRYPTORANK_API_KEY`                                          | optional     | Allocations, unlocks, funding, team, funds                                                                     |
-| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` | optional     | Langfuse tracing (requires `[tracing]` extra)                                                                  |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` | optional     | Langfuse tracing — no-op if keys are unset                                                                     |
 
 
 **Providers needing no key:** Binance global (`api.binance.com`), DefiLlama, CoinGecko free tier. These cover basic price / market / DeFi questions out-of-the-box.
