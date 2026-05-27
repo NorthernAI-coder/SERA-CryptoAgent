@@ -44,7 +44,7 @@ from sera.rephraser import FollowUpRephraser
 from sera.schema import function_to_schema
 from sera.search import get_search_client
 from sera.session import ChatSession
-from sera.tools import ToolRegistry
+from sera.tools import ToolRegistry, _filters
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -306,6 +306,15 @@ class SERAAgent:
                 result = {"success": False, "error": str(e)}
             try:
                 result = process_tool_result(result)
+            except Exception:  # pylint: disable=broad-exception-caught
+                pass
+            # Generic fallback: structurally bound any response still huge after
+            # per-tool filtering (e.g. un-ported tools), preserving shape.
+            try:
+                response = result.get("response")
+                if response is not None and len(json.dumps(response, default=str)) > 100000:
+                    result["response"] = _filters.truncate_for_context(response)
+                    result["_truncated"] = True
             except Exception:  # pylint: disable=broad-exception-caught
                 pass
             await self.emitter.emit_tool_result(name, bool(result.get("success")))

@@ -32,7 +32,7 @@ Conventional crypto agents route requests through long ReAct loops, where an LLM
 
 **Highlights:**
 
-- 45 crypto APIs across 7 providers — the public-only subset works with zero paid keys
+- 44 crypto APIs across 7 providers — the public-only subset works with zero paid keys
 - Embedding-based tool routing (top-k, threshold-gated) — no ReAct, parallel tool execution
 - 11 category-specific prompt templates selected by embedding similarity
 - Two-stage continuation flow with a sandboxed calculator phase
@@ -88,15 +88,20 @@ All keys live in `.env`. Non-secret tunables (models, base URLs, top-k) are in `
 | Key                                                           | Status       | Notes                                                                                                          |
 | ------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------- |
 | `LLM_API_KEY`                                                 | **required** | Any OpenAI-compatible endpoint (Fireworks default; OpenAI, OpenRouter, etc. via `[config.py](sera/config.py)`) |
+| `EMBEDDING_API_KEY`                                           | optional     | Embeddings for tool/category routing. Defaults to `LLM_API_KEY` if unset                                       |
 | `EXA_API_KEY`                                                 | recommended  | Web search. Missing → `[warn]` at startup, agent falls back to APIs only                                       |
-| `COINGECKO_API_KEY`                                           | optional     | Free tier works without it; upgrades to Pro / higher on-chain limits                                           |
-| `ARKHAM_API_KEY`                                              | optional     | Wallet balances, transfers, holders                                                                            |
-| `COINGLASS_API_KEY`                                           | optional     | OI, funding, liquidations, taker flow                                                                          |
-| `CRYPTORANK_API_KEY`                                          | optional     | Allocations, unlocks, funding, team, funds                                                                     |
+| `COINGECKO_API_KEY`                                           | optional     | Leave empty for keyless public API; set for Demo or Pro key and higher on-chain limits                         |
+| `COINGECKO_API_TIER`                                          | optional     | `demo` (default) \| `pro` — must match your CoinGecko key type (only provider with a free/paid endpoint split) |
+| `ARKHAM_API_KEY`                                              | optional     | Paid API only — wallet balances, transfers, holders. No free tier                                              |
+| `COINGLASS_API_KEY`                                           | optional     | Paid API only — OI, funding, liquidations, taker flow. No free tier                                            |
+| `CRYPTORANK_API_KEY`                                          | optional     | Paid API only (Sandbox or higher) — allocations, unlocks, funding, team, funds                               |
+| `DATA_API_PROXY_URL`                                          | optional     | Route Arkham / Coinglass / CryptoRank through a Sentient data-API proxy instead of provider URLs directly      |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST` | optional     | Langfuse tracing — no-op if keys are unset                                                                     |
 
 
 **Providers needing no key:** Binance global (`api.binance.com`), DefiLlama, CoinGecko free tier. These cover basic price / market / DeFi questions out-of-the-box.
+
+See [.env.example](.env.example) for a copy-paste template.
 
 ---
 
@@ -156,7 +161,8 @@ User query
        ├── EXA web search
        └── Crypto data task         (DATA FETCHER prompt + RAG-selected tools)
               ├── Round 1 LLM call  (tools=auto, strict=True, retry up to 2x)
-              └── Flat asyncio.gather over all tool calls
+              ├── Flat asyncio.gather over all tool calls
+              └── Per-tool response filters + 100KB truncation fallback
    │
    ▼
 [4] Second-stage classifier         (LLM tool call → classify_second_stage)
@@ -185,6 +191,7 @@ User query
 - **Embeddings replace the LLM router.** Conventional crypto agents use long ReAct loops where an LLM picks tools turn-by-turn. SERA precomputes embeddings of tool docstrings and category prompts, then matches the rephrased query against both: tool embeddings select the top-k API tools (`_get_tools_using_rag`), category embeddings select the final-response template (`PromptsUtil`). Selection is consistent per query category, tool calls run in parallel, and per the SERA-Crypto blog this brings average latency under 45 seconds.
 - **Two-stage continuation.** A classifier decides whether the answer needs follow-up tool calls (Phase 2A) or arithmetic (Phase 2B — calculator) before the final response is synthesized.
 - **Strict tool schemas.** Every tool is introspected into an OpenAI strict-mode function schema, ensuring the LLM cannot hallucinate arguments.
+- **Compact tool payloads.** Raw API JSON is trimmed in `[sera/tools/_filters.py](sera/tools/_filters.py)` (field stripping, top-N lists, series downsampling). `[sera/agent.py](sera/agent.py)` applies a structure-aware 100KB fallback if a response is still oversized.
 - **Two gated tools.** `get_coin_info` (coin-resolution phase) and `calculate_expression` (calculator phase) are wired in but kept *outside* the main RAG pool so they cannot be invoked out of order.
 
 ### Configuration toggles ([sera/config.py](sera/config.py))
@@ -240,8 +247,9 @@ SERA-CryptoAgent/
     │   ├── coin_resolution.py   # Forced-tool-call prompt for the coin resolution phase
     │   ├── final_response.py    # RESPONSE_CONSTRUCTION_GUIDELINES for final synthesis
     │   └── tool_result_formatter.py # Formats raw tool JSON into concise context blocks
-    ├── tools/                   # 45 httpx-based API wrappers — auto-filtered if env key missing
+    ├── tools/                   # 44 httpx-based API wrappers — auto-filtered if env key missing
     │   ├── _common.py           # @requires_env decorator + shared httpx client
+    │   ├── _filters.py          # Response compaction — strip noise, top-N, downsample series
     │   ├── coingecko.py         # CoinGecko general (markets, gainers, global, contract, volatility)
     │   ├── coingecko_onchain.py # CoinGecko on-chain (DEX pools, trending, holder distribution)
     │   ├── binance.py           # Binance global — book ticker, 24hr stats, order book, trades

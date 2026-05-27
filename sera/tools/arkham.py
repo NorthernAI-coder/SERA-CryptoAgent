@@ -11,6 +11,7 @@ import httpx
 import structlog
 
 from sera import config
+from sera.tools import _filters
 from sera.tools._common import requires_env
 
 logger = structlog.stdlib.get_logger(__name__)
@@ -43,12 +44,13 @@ async def get_wallet_balances(address: str, chain: str = "") -> dict[str, Any]:
 
     Args:
         address: Wallet address (0x... for EVM, base58 for Solana, etc). REQUIRED.
-        chain: Optional chain filter (e.g., "ethereum", "bitcoin", "solana").
+        chain: Ignored — balances are returned across all chains.
     """
-    params: dict = {"address": address}
-    if chain:
-        params["chain"] = chain
-    return await _get("portfolio", params)
+    res = await _get(f"balances/address/{address}")
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.filter_wallet_balances(res["response"])
+    return res
 
 
 @requires_env("ARKHAM_API_KEY")
@@ -73,7 +75,11 @@ async def get_token_transfers(
         params["tokens"] = token
     if chain:
         params["chains"] = chain
-    return await _get("transfers", params)
+    res = await _get("transfers", params)
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.filter_transfers(res["response"], limit=limit)
+    return res
 
 
 @requires_env("ARKHAM_API_KEY")
@@ -83,10 +89,11 @@ async def get_token_holders(token: str, chain: str = "ethereum") -> dict[str, An
     Returns wallet addresses, balances, balance USD value, and labels (CEX, whale, etc).
 
     Args:
-        token: Token symbol or contract address. REQUIRED.
-        chain: Chain (default "ethereum"). e.g., "ethereum", "bsc", "solana".
+        token: CoinGecko-style coin id (e.g., "bitcoin", "ethereum"). REQUIRED.
+        chain: Ignored — holders are aggregated across all chains for the coin.
     """
-    return await _get(
-        "token/holders",
-        {"id": token, "chain": chain},
-    )
+    res = await _get(f"token/holders/{token}", {"groupByEntity": "true"})
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.strip_fields(res["response"])
+    return res

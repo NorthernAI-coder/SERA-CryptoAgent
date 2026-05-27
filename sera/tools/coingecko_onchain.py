@@ -12,6 +12,7 @@ import httpx
 import structlog
 
 from sera import config
+from sera.tools import _filters
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -51,23 +52,36 @@ async def _get_v3(path: str, params: dict | None = None) -> dict[str, Any]:
         return {"success": False, "error": str(e)}
 
 
-async def get_top_dex_pools(network: str = "eth") -> dict[str, Any]:
+async def get_top_dex_pools(network: str = "eth", limit: int = 10) -> dict[str, Any]:
     """Get top DEX liquidity pools on a given network sorted by volume.
 
     Args:
         network: Network slug (e.g., "eth" for Ethereum, "solana", "polygon_pos", "base", "arbitrum").
+        limit: Max pools to return (default 10).
     """
-    return await _get(f"networks/{network}/pools")
+    res = await _get(f"networks/{network}/pools", {"include": "base_token,quote_token,dex"})
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.filter_dex_pools(res["response"], limit=limit)
+    return res
 
 
-async def search_dex_pools_by_token(token: str, network: str = "eth") -> dict[str, Any]:
+async def search_dex_pools_by_token(token: str, network: str = "eth", limit: int = 10) -> dict[str, Any]:
     """Find DEX pools that contain a specific token.
 
     Args:
         token: Token symbol, address, or name. REQUIRED.
         network: Network slug.
+        limit: Max pools to return (default 10).
     """
-    return await _get(f"search/pools", {"query": token, "network": network})
+    res = await _get(
+        "search/pools",
+        {"query": token, "network": network, "include": "base_token,quote_token,dex"},
+    )
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.filter_dex_pools(res["response"], limit=limit)
+    return res
 
 
 async def get_token_platforms() -> dict[str, Any]:
@@ -82,12 +96,20 @@ async def get_token_holders_distribution(network: str, address: str) -> dict[str
         network: Network slug. REQUIRED.
         address: Token contract address. REQUIRED.
     """
-    return await _get(f"networks/{network}/tokens/{address}/info")
+    res = await _get(f"networks/{network}/tokens/{address}/info")
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.filter_token_info(res["response"])
+    return res
 
 
 async def get_trending_coins() -> dict[str, Any]:
     """Get currently trending coins on CoinGecko (search and watchlist trending)."""
-    return await _get_v3("search/trending")
+    res = await _get_v3("search/trending")
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.filter_trending_coins(res["response"])
+    return res
 
 
 async def get_coin_market_chart_range(
@@ -104,10 +126,14 @@ async def get_coin_market_chart_range(
         from_ts: Start UNIX timestamp (seconds). REQUIRED.
         to_ts: End UNIX timestamp (seconds). REQUIRED.
     """
-    return await _get_v3(
+    res = await _get_v3(
         f"coins/{coin_id}/market_chart/range",
         {"vs_currency": vs_currency, "from": from_ts, "to": to_ts},
     )
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.sample_market_chart(res["response"])
+    return res
 
 
 async def get_exchange_data_by_id(exchange_id: str) -> dict[str, Any]:
@@ -116,7 +142,14 @@ async def get_exchange_data_by_id(exchange_id: str) -> dict[str, Any]:
     Args:
         exchange_id: Exchange id as used by CoinGecko (e.g., "binance", "coinbase"). REQUIRED.
     """
-    return await _get_v3(f"exchanges/{exchange_id}")
+    res = await _get_v3(f"exchanges/{exchange_id}")
+    if not res.get("success"):
+        return res
+    data = _filters.strip_fields(res["response"])
+    if isinstance(data, dict) and isinstance(data.get("tickers"), list):
+        data["tickers"] = _filters.format_exchange_tickers(data["tickers"])
+    res["response"] = data
+    return res
 
 
 async def get_coin_trading_data_on_exchange(coin_id: str, exchange_id: str) -> dict[str, Any]:
@@ -126,4 +159,12 @@ async def get_coin_trading_data_on_exchange(coin_id: str, exchange_id: str) -> d
         coin_id: CoinGecko coin id. REQUIRED.
         exchange_id: Exchange id (e.g., "binance"). REQUIRED.
     """
-    return await _get_v3(f"coins/{coin_id}/tickers", {"exchange_ids": exchange_id})
+    res = await _get_v3(f"coins/{coin_id}/tickers", {"exchange_ids": exchange_id})
+    if not res.get("success"):
+        return res
+    resp = res["response"]
+    res["response"] = {
+        "name": resp.get("name"),
+        "top_10_tickers": _filters.format_exchange_tickers(resp.get("tickers", [])),
+    }
+    return res

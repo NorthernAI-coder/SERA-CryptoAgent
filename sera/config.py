@@ -108,6 +108,17 @@ _CG_HEADER = (
     else ""
 )
 
+# Coinglass, Arkham, and CryptoRank are key-gated and each have a single
+# official API endpoint (no free/demo split — unlike CoinGecko above). Plan
+# access is determined by the key itself. Optionally route them through a
+# sentient data-API proxy with DATA_API_PROXY_URL.
+_DATA_API_PROXY = os.getenv("DATA_API_PROXY_URL", "").rstrip("/")
+
+
+def _provider_base(proxy_slug: str, base: str) -> str:
+    return f"{_DATA_API_PROXY}/{proxy_slug}" if _DATA_API_PROXY else base
+
+
 TOOL_PROVIDERS: Dict[str, ToolProviderConfig] = {
     "coingecko": ToolProviderConfig(
         api_key=_CG_KEY,
@@ -122,15 +133,18 @@ TOOL_PROVIDERS: Dict[str, ToolProviderConfig] = {
     ),
     "arkham": ToolProviderConfig(
         api_key=os.getenv("ARKHAM_API_KEY", ""),
-        base_url="https://api.arkhamintelligence.com",
+        base_url=_provider_base("arkham", "https://api.arkm.com"),
+        api_key_header="API-Key",
     ),
     "coinglass": ToolProviderConfig(
         api_key=os.getenv("COINGLASS_API_KEY", ""),
-        base_url="https://open-api-v4.coinglass.com",
+        base_url=_provider_base("coinglass", "https://open-api-v4.coinglass.com/api"),
+        api_key_header="CG-API-KEY",
     ),
     "cryptorank": ToolProviderConfig(
         api_key=os.getenv("CRYPTORANK_API_KEY", ""),
-        base_url="https://api.cryptorank.io/v0",
+        base_url=_provider_base("cryptorank", "https://api.cryptorank.io"),
+        api_key_header="x-api-key",
     ),
     "coingecko_onchain": ToolProviderConfig(
         api_key=_CG_KEY,

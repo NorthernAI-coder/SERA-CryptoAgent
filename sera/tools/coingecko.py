@@ -12,6 +12,7 @@ import httpx
 import structlog
 
 from sera import config
+from sera.tools import _filters
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -140,7 +141,11 @@ async def cg_markets_data(
         params["ids"] = coin_ids
     if category:
         params["category"] = category
-    return await _get("coins/markets", params)
+    res = await _get("coins/markets", params)
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.strip_fields(res["response"])
+    return res
 
 
 async def cg_top_gainers_losers(
@@ -155,17 +160,25 @@ async def cg_top_gainers_losers(
         duration: Time window — "1h", "24h", "7d", "14d", "30d", "60d", "1y".
         top_coins: Number of top coins to consider — "300", "500", "1000".
     """
-    return await _get(
+    res = await _get(
         "coins/top_gainers_losers",
         {"vs_currency": vs_currency, "duration": duration, "top_coins": top_coins},
     )
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.strip_fields(res["response"])
+    return res
 
 
 async def cg_global_data() -> Mapping[str, Any]:
     """Get global cryptocurrency market data: total market cap, total volume,
     BTC/ETH dominance, number of active cryptocurrencies, ongoing ICOs, etc.
     """
-    return await _get("global", None)
+    res = await _get("global", None)
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.filter_global(res["response"])
+    return res
 
 
 async def cg_contract_price(
@@ -271,4 +284,8 @@ async def cg_historical_price(coin_id: str, date: str) -> Mapping[str, Any]:
         coin_id: CoinGecko coin id. REQUIRED.
         date: Date in dd-mm-yyyy format (e.g., "30-12-2024"). REQUIRED.
     """
-    return await _get(f"coins/{coin_id}/history", {"date": date, "localization": "false"})
+    res = await _get(f"coins/{coin_id}/history", {"date": date, "localization": "false"})
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.filter_historical_price(res["response"])
+    return res

@@ -12,6 +12,7 @@ import httpx
 import structlog
 
 from sera import config
+from sera.tools import _filters
 from sera.tools._common import requires_env
 
 logger = structlog.stdlib.get_logger(__name__)
@@ -36,6 +37,25 @@ async def _get(path: str, params: dict | None = None) -> dict[str, Any]:
         return {"success": False, "error": str(e)}
 
 
+# Coinglass `range` params differ by endpoint; "1d" is accepted by callers but not by the API.
+_OI_RANGES = frozenset({"1m", "15m", "1h", "4h", "12h", "all"})
+_VOLUME_RANGES = frozenset({"5m", "15m", "30m", "1h", "4h", "12h", "24h"})
+
+
+def _oi_range(interval: str) -> str:
+    """Map caller interval to open-interest chart `range` values."""
+    if interval in ("1d", "24h"):
+        return "12h"
+    return interval if interval in _OI_RANGES else "12h"
+
+
+def _volume_range(interval: str) -> str:
+    """Map caller interval to taker/liquidation `range` values."""
+    if interval == "1d":
+        return "24h"
+    return interval if interval in _VOLUME_RANGES else "24h"
+
+
 @requires_env("COINGLASS_API_KEY")
 async def get_open_interest_data(symbol: str = "BTC", interval: str = "1d") -> dict[str, Any]:
     """Get aggregated futures open interest (OI) across exchanges for a coin.
@@ -46,11 +66,11 @@ async def get_open_interest_data(symbol: str = "BTC", interval: str = "1d") -> d
 
     Args:
         symbol: Coin symbol (e.g., "BTC", "ETH"). REQUIRED.
-        interval: Candle interval — "1h", "4h", "1d".
+        interval: Time range — "1h", "4h", "1d" ("1d" maps to "12h" on the API).
     """
     return await _get(
-        "api/futures/openInterest/ohlc-aggregated-history",
-        {"symbol": symbol, "interval": interval, "limit": 100},
+        "futures/open-interest/exchange-history-chart",
+        {"symbol": symbol, "range": _oi_range(interval)},
     )
 
 
@@ -77,10 +97,14 @@ async def get_funding_rate_on_date(symbol: str = "BTC", target_date: str = "") -
         dt = datetime.now(timezone.utc)
     start = int(dt.replace(hour=0, minute=0, second=0, microsecond=0).timestamp() * 1000)
     end = int((dt.replace(hour=23, minute=59, second=59) + timedelta(seconds=1)).timestamp() * 1000)
-    return await _get(
-        "api/futures/fundingRate/oi-weight-ohlc-history",
-        {"symbol": symbol, "interval": "1h", "startTime": start, "endTime": end},
+    res = await _get(
+        "futures/funding-rate/oi-weight-history",
+        {"symbol": symbol, "interval": "1h", "start_time": start, "end_time": end},
     )
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.funding_rate_closest_to_midday(res["response"])
+    return res
 
 
 @requires_env("COINGLASS_API_KEY")
@@ -91,23 +115,24 @@ async def get_funding_rate_trend(symbol: str = "BTC", interval: str = "1d") -> d
         symbol: Cryptocurrency symbol. Default "BTC".
         interval: Candle interval — "1h", "4h", "1d", "1w".
     """
-    return await _get(
-        "api/futures/fundingRate/oi-weight-ohlc-history",
+    res = await _get(
+        "futures/funding-rate/oi-weight-history",
         {"symbol": symbol, "interval": interval, "limit": 100},
     )
+    if not res.get("success"):
+        return res
+    res["response"] = _filters.sample_ohlc(res["response"], max_points=52)
+    return res
 
 
 @requires_env("COINGLASS_API_KEY")
 async def get_current_funding_rates(symbol: str = "BTC") -> dict[str, Any]:
-    """Get the latest funding rates across exchanges for a coin.
+    """Get the latest funding rates across exchanges (returns all symbols).
 
     Args:
-        symbol: Cryptocurrency symbol. REQUIRED.
+        symbol: Cryptocurrency symbol (informational; the endpoint returns all symbols).
     """
-    return await _get(
-        "api/futures/fundingRate/exchange-list",
-        {"symbol": symbol},
-    )
+    return await _get("futures/funding-rate/exchange-list")
 
 
 @requires_env("COINGLASS_API_KEY")
@@ -115,23 +140,9 @@ async def get_arbitrage_opportunities(symbol: str = "") -> dict[str, Any]:
     """Find funding-rate arbitrage opportunities across exchanges.
 
     Args:
-        symbol: Optional symbol filter.
+        symbol: Unused — the endpoint returns opportunities for all symbols.
     """
-    return await _get("api/futures/fundingRate/exchange-list", {"symbol": symbol} if symbol else None)
-
-
-@requires_env("COINGLASS_API_KEY")
-async def get_futures_coin_price(symbol: str = "BTC", interval: str = "1h") -> dict[str, Any]:
-    """Get futures-market OHLC price data for a coin.
-
-    Args:
-        symbol: Cryptocurrency symbol. REQUIRED.
-        interval: Candle interval — "1h", "4h", "1d".
-    """
-    return await _get(
-        "api/futures/price/ohlc-aggregated-history",
-        {"symbol": symbol, "interval": interval, "limit": 100},
-    )
+    return await _get("futures/funding-rate/arbitrage")
 
 
 @requires_env("COINGLASS_API_KEY")
@@ -141,10 +152,7 @@ async def get_exchange_balance(symbol: str = "BTC") -> dict[str, Any]:
     Args:
         symbol: Cryptocurrency symbol. REQUIRED.
     """
-    return await _get(
-        "api/exchange/balance/list",
-        {"symbol": symbol},
-    )
+    return await _get("exchange/balance/list", {"symbol": symbol})
 
 
 @requires_env("COINGLASS_API_KEY")
@@ -153,11 +161,11 @@ async def get_taker_buy_sell_volume(symbol: str = "BTC", interval: str = "1d") -
 
     Args:
         symbol: Cryptocurrency symbol. REQUIRED.
-        interval: Candle interval — "1h", "4h", "1d".
+        interval: Time range — "1h", "4h", "1d" ("1d" maps to "24h" on the API).
     """
     return await _get(
-        "api/futures/taker-buy-sell-volume/history",
-        {"symbol": symbol, "interval": interval, "limit": 100},
+        "futures/taker-buy-sell-volume/exchange-list",
+        {"symbol": symbol, "range": _volume_range(interval)},
     )
 
 
@@ -167,9 +175,9 @@ async def get_liquidations_by_exchange(symbol: str = "BTC", interval: str = "1d"
 
     Args:
         symbol: Cryptocurrency symbol. REQUIRED.
-        interval: Candle interval — "1h", "4h", "1d".
+        interval: Time range — "1h", "4h", "1d" ("1d" maps to "24h" on the API).
     """
     return await _get(
-        "api/futures/liquidation/aggregated-history",
-        {"symbol": symbol, "interval": interval, "limit": 100},
+        "futures/liquidation/exchange-list",
+        {"symbol": symbol, "range": _volume_range(interval)},
     )

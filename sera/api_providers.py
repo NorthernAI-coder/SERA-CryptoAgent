@@ -120,7 +120,6 @@ TOOL_TO_PROVIDER: dict[str, str] = {
     "get_funding_rate_trend": "coinglass",
     "get_current_funding_rates": "coinglass",
     "get_arbitrage_opportunities": "coinglass",
-    "get_futures_coin_price": "coinglass",
     "get_exchange_balance": "coinglass",
     "get_taker_buy_sell_volume": "coinglass",
     "get_liquidations_by_exchange": "coinglass",
