@@ -8,11 +8,13 @@ Public:
 from __future__ import annotations
 
 import os
+from collections.abc import Awaitable, Callable
 from types import MappingProxyType
-from typing import Callable, Mapping
+from typing import Any, Mapping
 
 import structlog
 
+from sera.api_providers import get_api_provider_for_tool
 from sera.tools import (
     arkham,
     binance,
@@ -23,8 +25,21 @@ from sera.tools import (
     cryptorank,
     defillama,
 )
+from sera.tools._common import is_plan_forbidden
 
 logger = structlog.stdlib.get_logger(__name__)
+
+# Startup probes for key-gated tools — HTTP 403 means the key is valid but the
+# endpoint is not on the caller's plan, so the tool is dropped from the RAG pool.
+_ACCESS_PROBES: dict[str, Callable[[], Awaitable[dict[str, Any]]]] = {
+    "get_top_funds": lambda: cryptorank.get_top_funds(limit=1),
+    "get_fund_data": lambda: cryptorank.get_fund_data("paradigm"),
+    "get_token_allocations": lambda: cryptorank.get_token_allocations("bitcoin"),
+    "get_token_unlock_schedule": lambda: cryptorank.get_token_unlock_schedule("bitcoin"),
+    "get_token_funding_rounds": lambda: cryptorank.get_token_funding_rounds("bitcoin"),
+    "get_token_team": lambda: cryptorank.get_token_team("bitcoin"),
+    "get_drophunting_activities": lambda: cryptorank.get_drophunting_activities(limit=1),
+}
 
 
 # calculate_expression is exposed separately via ToolRegistry.calculator_tool();
@@ -84,6 +99,38 @@ _ALL_TOOLS: dict[str, Callable] = {
 }
 
 
+async def _drop_provider_tools_on_403(
+    tools: dict[str, Callable],
+    provider: str,
+    probe: Callable[[], Awaitable[dict[str, Any]]],
+) -> None:
+    """Remove every tool for ``provider`` when its representative probe returns 403."""
+    if not any(get_api_provider_for_tool(name) == provider for name in tools):
+        return
+    if not is_plan_forbidden(await probe()):
+        return
+    for name in [n for n in tools if get_api_provider_for_tool(n) == provider]:
+        del tools[name]
+        logger.info("tool disabled (plan 403)", tool=name, provider=provider)
+
+
+async def _filter_plan_forbidden_tools(tools: dict[str, Callable]) -> None:
+    """Drop individual tools (or whole providers) that return HTTP 403 on probe."""
+    for name, probe in _ACCESS_PROBES.items():
+        if name not in tools:
+            continue
+        if is_plan_forbidden(await probe()):
+            del tools[name]
+            logger.info("tool disabled (plan 403)", tool=name)
+
+    await _drop_provider_tools_on_403(
+        tools, "coinglass", lambda: coinglass.get_exchange_balance("BTC")
+    )
+    await _drop_provider_tools_on_403(
+        tools, "arkham", lambda: arkham.get_token_holders("bitcoin")
+    )
+
+
 class ToolRegistry:
     """Builds the live tool map after filtering by API-key availability."""
 
@@ -112,6 +159,21 @@ class ToolRegistry:
             skipped=len(skipped),
             total=len(_ALL_TOOLS),
         )
+        return MappingProxyType(available)
+
+    @staticmethod
+    async def build_async() -> Mapping[str, Callable]:
+        """Like ``build()``, but also drops tools whose plan probe returns HTTP 403."""
+        available = dict(ToolRegistry.build())
+        before = len(available)
+        await _filter_plan_forbidden_tools(available)
+        dropped = before - len(available)
+        if dropped:
+            logger.info(
+                "tools dropped after plan probe",
+                dropped=dropped,
+                available=len(available),
+            )
         return MappingProxyType(available)
 
     @staticmethod

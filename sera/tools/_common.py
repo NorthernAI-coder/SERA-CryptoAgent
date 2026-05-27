@@ -11,6 +11,14 @@ import structlog
 logger = structlog.stdlib.get_logger(__name__)
 
 
+def is_plan_forbidden(result: dict[str, Any]) -> bool:
+    """True when the API key is valid but the endpoint is not on the caller's plan."""
+    if result.get("status_code") == 403:
+        return True
+    err = str(result.get("error", ""))
+    return "403" in err and "Forbidden" in err
+
+
 def requires_env(*env_vars: str) -> Callable:
     """Mark a tool as requiring certain env vars to function.
 

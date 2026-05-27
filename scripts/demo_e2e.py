@@ -29,7 +29,7 @@ from sera.agent import SERAAgent  # noqa: E402
 from sera.api_providers import get_api_provider_for_tool  # noqa: E402
 from sera.emitter import ConsoleEmitter  # noqa: E402
 from sera.session import ChatSession  # noqa: E402
-from sera.tools import cryptorank, coingecko  # noqa: E402
+from sera.tools import ToolRegistry, coingecko  # noqa: E402
 from sera.search.exa import ExaSearchClient  # noqa: E402
 from sera.tracing import init_tracing, shutdown_tracing  # noqa: E402
 
@@ -120,10 +120,13 @@ async def check_coingecko() -> tuple[bool, str]:
 
 
 async def check_cryptorank() -> tuple[bool, str]:
-    result = await cryptorank.get_top_funds(limit=1)
-    if result.get("success"):
-        return True, "funds ok"
-    return False, result.get("error", "request failed")
+    if not os.getenv("CRYPTORANK_API_KEY"):
+        return False, "CRYPTORANK_API_KEY not set"
+    tools = await ToolRegistry.build_async()
+    count = sum(1 for name in tools if get_api_provider_for_tool(name) == "cryptorank")
+    if count:
+        return True, f"{count} tool(s) on plan"
+    return True, "key ok; all CryptoRank tools plan-blocked (403) — disabled"
 
 
 async def check_langfuse() -> tuple[bool, str]:

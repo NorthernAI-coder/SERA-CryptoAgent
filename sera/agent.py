@@ -127,6 +127,14 @@ class SERAAgent:
         self.rephraser = FollowUpRephraser(self.llm)
         self.tool_map: Mapping[str, Callable] = ToolRegistry.build()
         self.coin_res_tools: Mapping[str, Callable] = ToolRegistry.coin_resolution_tools()
+        self._tools_access_filtered = False
+
+    async def _ensure_tool_access(self) -> None:
+        """Drop plan-forbidden (HTTP 403) tools once before the first query."""
+        if self._tools_access_filtered:
+            return
+        self.tool_map = await ToolRegistry.build_async()
+        self._tools_access_filtered = True
 
     # ------------------------------------------------------------------
     # RAG-based tool selection
@@ -656,6 +664,7 @@ Follow the response architecture and citation rules from the system prompt.
     # ------------------------------------------------------------------
     async def run(self, query: str, session: ChatSession) -> AsyncIterator[str]:
         """Process a query end-to-end and yield streamed text chunks."""
+        await self._ensure_tool_access()
         with tracing.trace_session(
             session.chat_id,
             trace_name="sera.assist",
